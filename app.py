@@ -675,8 +675,6 @@ elif page == "Products & Inventory":
                 update = st.form_submit_button("Update Product")
 
                 if update:
-                    execute(""" 
-                                       if update:
                     execute("""
                         UPDATE products
                         SET price = ?, cost = ?, stock = ?
