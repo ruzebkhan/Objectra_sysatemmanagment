@@ -62,6 +62,7 @@ def init_db():
             total REAL NOT NULL,
             paid REAL NOT NULL DEFAULT 0,
             status TEXT NOT NULL DEFAULT 'Pending',
+            order_source TEXT NOT NULL DEFAULT 'Other',
             order_date TEXT NOT NULL,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(customer_id) REFERENCES customers(id),
@@ -77,6 +78,10 @@ def init_db():
             note TEXT
         );
         """)
+        # Safe migration for databases created by earlier app versions.
+        order_columns = [row[1] for row in conn.execute("PRAGMA table_info(orders)").fetchall()]
+        if "order_source" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN order_source TEXT NOT NULL DEFAULT 'Other'")
         conn.commit()
 
 
@@ -418,6 +423,11 @@ elif page == "Orders":
                      "Shipped", "Delivered", "Cancelled"]
                 )
 
+                order_source = st.selectbox(
+                    "Order Channel",
+                    ["WhatsApp", "Instagram", "Other"]
+                )
+
                 submitted = st.form_submit_button(
                     "Create Order", use_container_width=True
                 )
@@ -431,19 +441,27 @@ elif page == "Orders":
 
                     else:
                         with get_db() as conn:
-                            cur = conn.execute("""
+                            # New customers are saved first, then linked to this order.
+                            if customer_mode == "New Customer":
+                                conn.execute("""
+                                    INSERT INTO customers (name, phone)
+                                    VALUES (?, ?)
+                                """, (customer_name.strip(), phone.strip()))
+                                customer_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+                            conn.execute("""
                                 INSERT INTO orders (
                                     order_no, customer_id, customer_name,
                                     phone, product_id, product_name,
                                     quantity, unit_price, total,
-                                    paid, status, order_date
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    paid, status, order_source, order_date
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """, (
                                 order_number(), customer_id,
                                 customer_name.strip(), phone.strip(),
                                 product["id"], product["name"],
                                 int(quantity), unit_price, total,
-                                paid, status, str(date.today())
+                                paid, status, order_source, str(date.today())
                             ))
 
                             conn.execute("""
@@ -464,7 +482,7 @@ elif page == "Orders":
         all_orders = fetch_all("""
             SELECT id, order_no, customer_name, phone,
                    product_name, quantity, total, paid,
-                   status, order_date
+                   status, order_source, order_date
             FROM orders ORDER BY id DESC
         """)
 
@@ -567,7 +585,9 @@ elif page == "Customers":
     customers = fetch_all("""
         SELECT c.id, c.name, c.phone, c.address,
                COUNT(o.id) AS total_orders,
-               COALESCE(SUM(o.total), 0) AS lifetime_orders_value
+               COALESCE(SUM(o.total), 0) AS lifetime_orders_value,
+               COALESCE(SUM(o.paid), 0) AS total_paid,
+               COALESCE(SUM(o.total - o.paid), 0) AS outstanding
         FROM customers c
         LEFT JOIN orders o ON c.id = o.customer_id
         GROUP BY c.id
@@ -639,53 +659,4 @@ elif page == "Products & Inventory":
             "SELECT * FROM products ORDER BY id DESC"
         )
 
-        if products:
-            st.dataframe(products, use_container_width=True, hide_index=True)
-
-            st.divider()
-            st.subheader("Update Product")
-
-            product_options = {
-                f"{p['name']} — Stock: {p['stock']}": p
-                for p in products
-            }
-
-            selected = st.selectbox(
-                "Select Product", list(product_options.keys())
-            )
-            product = product_options[selected]
-
-            with st.form("update_product_form"):
-                new_price = st.number_input(
-                    "Selling Price",
-                    min_value=0.0,
-                    value=float(product["price"])
-                )
-                new_cost = st.number_input(
-                    "Production Cost",
-                    min_value=0.0,
-                    value=float(product["cost"])
-                )
-                new_stock = st.number_input(
-                    "Available Stock",
-                    min_value=0,
-                    value=int(product["stock"])
-                )
-
-                update = st.form_submit_button("Update Product")
-
-                if update:
-                    execute("""
-                        UPDATE products
-                        SET price = ?, cost = ?, stock = ?
-                        WHERE id = ?
-                    """, (
-                        new_price,
-                        new_cost,
-                        int(new_stock),
-                        product["id"]
-                    ))
-
-                    st.success("Product updated successfully!")
-                    st.rerun()
-   
+      
