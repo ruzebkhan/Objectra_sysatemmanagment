@@ -356,4 +356,4 @@ elif page == "Products":
         products = fetch_all("SELECT id AS 'ID', name AS 'Product', category AS 'Category', price AS 'Price (₹)', cost AS 'Cost (₹)', stock AS 'Stock' FROM products ORDER BY id DESC")
         if products:
             st.dataframe(products, use_container_width=True, hide_index=True)
-            raw = fetch_all("S
+            raw = fetch_all("SELECT id, name, stock FROM products ORDER BY name")
